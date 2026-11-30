@@ -9,10 +9,10 @@ from domain.sensors.reading import Reading
 class MqttSensorAdapter:
     """Translates an inbound payload such as {"value": 0.41, "unit": "vwc"} into a Reading.
 
-    No broker in this phase: Phase 12 delivers the payload (device HTTP or optional broker).
+    Phase 12: the same translator serves both push paths. The device HTTP route passes source="http"; the MQTT subscriber uses the default "mqtt".
     """
 
-    def translate(self, device: Device, payload: dict) -> Reading:
+    def translate(self, device: Device, payload: dict, source: str = "mqtt") -> Reading:
         value = payload.get("value")
         unit = payload.get("unit")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -23,6 +23,6 @@ class MqttSensorAdapter:
             device_id=device.id,
             value=float(value),
             unit=unit,
-            source="mqtt",
+            source=source,
             recorded_at=datetime.now(timezone.utc),
         )

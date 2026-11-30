@@ -2,7 +2,7 @@
 
 1. default_config["adapter"] == "vendor_stub"  -> VendorStubSensorAdapter  (checked first)
 2. default_config["protocol"] == "simulation"  -> SimulationSensorAdapter  (also the default)
-3. default_config["protocol"] == "mqtt"        -> no on-demand read: MQTT devices push data;
+3. default_config["protocol"] in ("mqtt", "http") -> no on-demand read: these devices push data;
                                                   their payloads go through MqttSensorAdapter.translate
 """
 from __future__ import annotations
@@ -23,8 +23,8 @@ def select_sensor_adapter(device: Device) -> SensorPort:
         return _vendor
     if device.protocol == "simulation":
         return _simulation
-    if device.protocol == "mqtt":
+    if device.protocol in ("mqtt", "http"):
         raise SensorReadError(
-            "MQTT devices push their readings; on-demand read is not supported"
+            f"{device.protocol.upper()} devices push their readings; on-demand read is not supported"
         )
     raise SensorReadError(f"Unknown protocol '{device.protocol}'")

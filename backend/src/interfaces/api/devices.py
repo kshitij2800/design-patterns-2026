@@ -1,4 +1,5 @@
 from __future__ import annotations
+import logging
 from uuid import UUID
 
 from application.devices.dto import ActuatorStateDto
@@ -30,6 +31,15 @@ from application.locations.zone_assignment_service import (
 from infrastructure.db import get_db
 from infrastructure.persistence.device_repository import DeviceRepository
 from infrastructure.persistence.actuator_state_repository import ActuatorStateRepository
+from pydantic import BaseModel
+from application.readings.dto import ReadingDto
+from application.readings.service import ReadingIngest
+from domain.sensors.errors import SensorReadError
+from infrastructure.adapters.sensors.mqtt import MqttSensorAdapter
+from infrastructure.adapters.sensors.selector import select_sensor_adapter
+from infrastructure.persistence.reading_repository import ReadingRepository
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
@@ -96,7 +106,11 @@ def update_sampling(
     body: SamplingUpdateDto,
     service: DeviceSamplingService = Depends(get_sampling_service),
 ):
-    """Set how often the simulation sampler reads this device, and whether it tracks it."""
+    """Set a device's sampling interval and tracking flag.
+
+    simulation: the sampler uses the columns. http: columns only (the device GETs them).
+    mqtt: columns, plus a retained message on greenhouse/devices/{id}/config when a broker is set.
+    """
     try:
         return service.update(device_id, body)
     except InvalidSamplingIntervalError as e:
@@ -125,3 +139,64 @@ def transition_device(
         state=new_state,
         allowed_commands=allowed_commands_for(new_state),
     )
+
+
+# ---- Phase 12: device HTTP (protocol "http", e.g. an ESP32). Not a WebSocket. ----
+
+class DeviceReadingBody(BaseModel):
+    """Documents the body for Scalar. The Phase 5 translator does the real validation."""
+    value: float
+    unit: str
+
+
+_translator = MqttSensorAdapter()
+
+
+def get_ingest(db: Session = Depends(get_db)) -> ReadingIngest:
+    return ReadingIngest(
+        DeviceRepository(db), ReadingRepository(db), select_sensor_adapter, build_event_bus(db)
+    )
+
+
+@router.get(
+    "/{device_id}/sampling",
+    response_model=SamplingDto,
+    responses={404: {"description": "Device not found"}},
+)
+def get_sampling(
+    device_id: UUID,
+    service: DeviceSamplingService = Depends(get_sampling_service),
+):
+    """For an HTTP device: the stored interval and tracking flag. The device applies them itself."""
+    try:
+        return service.get(device_id)
+    except SamplingDeviceNotFoundError:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+
+@router.post(
+    "/{device_id}/readings",
+    response_model=ReadingDto,
+    status_code=201,
+    responses={404: {"description": "Unknown device (logged and dropped)"},
+               400: {"description": "Payload rejected by the translator"}},
+)
+def post_device_reading(
+    device_id: UUID,
+    body: DeviceReadingBody,
+    db: Session = Depends(get_db),
+    ingest: ReadingIngest = Depends(get_ingest),
+):
+    """Device pushes one reading: Phase 5 translator (source "http") -> ReadingIngest.
+
+    This route never publishes reading.created; ingest does, only when tracking is on.
+    """
+    device = DeviceRepository(db).get_device(device_id)
+    if device is None:
+        logger.warning("Device HTTP: unknown device %s, dropped", device_id)
+        raise HTTPException(status_code=404, detail="Device not found")
+    try:
+        reading = _translator.translate(device, body.model_dump(), source="http")
+    except SensorReadError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return ingest.record(device_id, reading)

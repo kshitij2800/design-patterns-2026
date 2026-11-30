@@ -17,7 +17,7 @@ class Device:
 
     @property
     def protocol(self) -> str:
-        """Which transport talks to this device: "simulation" or "mqtt".
+        """Which transport talks to this device: "simulation", "mqtt" or "http".
 
         Devices saved before Phase 5 without a protocol count as simulation.
         """
