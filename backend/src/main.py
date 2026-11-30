@@ -17,6 +17,7 @@ from interfaces.api.overview import router as overview_router
 from interfaces.background.sampler_loop import run_sampler_forever
 from interfaces.api.actuators import router as actuators_router
 from interfaces.api.commands import router as commands_router
+from interfaces.api.alerts import router as alerts_router
 
 
 
@@ -58,6 +59,7 @@ app.include_router(automation_router)
 app.include_router(overview_router)
 app.include_router(actuators_router)
 app.include_router(commands_router)
+app.include_router(alerts_router)   # Phase 12: moved here from health.py
 
 # Discovery root
 @app.get("/", include_in_schema=False)

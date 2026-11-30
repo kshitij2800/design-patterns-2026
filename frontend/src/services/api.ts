@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 
 async function readError(res: Response, fallback: string): Promise<Error> {
   try {
@@ -201,7 +201,7 @@ export interface ReadingDto {
   device_id: string;
   value: number;
   unit: string;
-  source: string; // "simulation" | "mqtt" | "vendor"
+  source: string; // "simulation" | "mqtt" | "http" | "vendor"
   recorded_at: string;
 }
 
