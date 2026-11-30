@@ -1,5 +1,25 @@
 import { NavLink, Outlet } from "react-router-dom";
 import HealthStatus from "./HealthStatus";
+import { useConnectionStatus, type ConnectionStatus } from "../services/realtime";
+
+// Phase 12: dashboard WebSocket status (WS /api/ws).
+const LIVE_STYLES: Record<ConnectionStatus, string> = {
+  connected: "bg-emerald-100 text-emerald-700 ring-emerald-300",
+  connecting: "bg-amber-100 text-amber-700 ring-amber-300",
+  down: "bg-red-100 text-red-700 ring-red-300",
+};
+
+function LiveStatus() {
+  const status = useConnectionStatus();
+  return (
+    <span
+      className={`px-3 py-1 rounded-full text-sm font-medium ring-1 ${LIVE_STYLES[status]}`}
+      title="Live updates over WebSocket. When down, screens fall back to polling."
+    >
+      Live: {status}
+    </span>
+  );
+}
 
 export default function AppLayout() {
   return (
@@ -16,6 +36,7 @@ export default function AppLayout() {
             Dashboard
           </NavLink>
           <HealthStatus />
+          <LiveStatus />
         </nav>
       </header>
       <main className="p-6">
