@@ -113,7 +113,7 @@ class ReadingRow(Base):
     )
     device_id: Mapped[str] = mapped_column(
         UUID(as_uuid=False),
-        ForeignKey("devices.id"),
+        ForeignKey("devices.id", ondelete="CASCADE"),   # Phase 12: readings go with their device
         nullable=False,
     )
     value: Mapped[float] = mapped_column(Numeric(12, 4), nullable=False)
@@ -160,7 +160,7 @@ class ActuatorStateRow(Base):
 
     device_id: Mapped[str] = mapped_column(
         UUID(as_uuid=False),
-        ForeignKey("devices.id"),
+        ForeignKey("devices.id", ondelete="CASCADE"),   # Phase 12: state goes with its actuator
         primary_key=True,
     )
     state: Mapped[str] = mapped_column(String(32), nullable=False, server_default=text("'idle'"))
@@ -177,7 +177,9 @@ class ActuatorExecutionLogRow(Base):
         UUID(as_uuid=False), primary_key=True, server_default=text("gen_random_uuid()")
     )
     device_id: Mapped[str] = mapped_column(
-        UUID(as_uuid=False), ForeignKey("devices.id"), nullable=False
+        UUID(as_uuid=False),
+        ForeignKey("devices.id", ondelete="RESTRICT"),   # Phase 12: audit history blocks a device delete
+        nullable=False
     )
     success: Mapped[bool] = mapped_column(Boolean, nullable=False)
     policy_applied: Mapped[list] = mapped_column(
@@ -204,7 +206,9 @@ class CommandLogRow(Base):
     )
     command_type: Mapped[str] = mapped_column(String(64), nullable=False)
     device_id: Mapped[str] = mapped_column(
-        UUID(as_uuid=False), ForeignKey("devices.id"), nullable=False
+        UUID(as_uuid=False),
+        ForeignKey("devices.id", ondelete="RESTRICT"),   # Phase 12: audit history blocks a device delete
+        nullable=False
     )
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'"))
     status: Mapped[str] = mapped_column(String(16), nullable=False)  # success | failed | rejected
@@ -248,4 +252,8 @@ class AlertRow(Base):
     __table_args__ = (
         # GET /api/alerts = ORDER BY created_at DESC LIMIT n
         Index("ix_alerts_created_at", text("created_at DESC")),
+        # Phase 12: GET /api/alerts?status=active (the default) ORDER BY created_at DESC
+        Index("ix_alerts_status_created_at", "status", text("created_at DESC")),
+        # Phase 12: GET /api/alerts?location_id=... ORDER BY created_at DESC
+        Index("ix_alerts_location_id_created_at", "location_id", text("created_at DESC")),
     )
