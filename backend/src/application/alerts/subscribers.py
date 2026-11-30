@@ -5,7 +5,14 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from domain.events.bus import EventBus
-from domain.events.events import ActuatorStateChanged, CommandFailed, ReadingCreated, ThresholdCrossed
+from application.realtime.ws_subscriber import subscribe_dashboard
+from domain.events.events import (
+    ActuatorStateChanged,
+    AlertCreated,
+    CommandFailed,
+    ReadingCreated,
+    ThresholdCrossed,
+)
 from infrastructure.persistence.alert_repository import AlertRepository
 from infrastructure.persistence.models import ZoneRow
 
@@ -39,10 +46,11 @@ class MoistureThresholdSubscriber:
 
 
 class AlertPersistenceSubscriber:
-    """The only code that inserts alerts rows."""
+    """The only code that inserts alerts rows. Publishes alert.created after each insert."""
 
-    def __init__(self, alerts: AlertRepository) -> None:
+    def __init__(self, alerts: AlertRepository, bus: EventBus) -> None:
         self._alerts = alerts
+        self._bus = bus
 
     def on_threshold(self, event: ThresholdCrossed) -> None:
         self._insert(event, "warning", "Moisture below zone low")
@@ -56,7 +64,7 @@ class AlertPersistenceSubscriber:
         self._insert(event, "critical", "Actuator entered error")
 
     def _insert(self, event, severity: str, message: str) -> None:
-        self._alerts.insert(
+        alert = self._alerts.insert(
             event_type=event.event_type,
             severity=severity,
             message=message,
@@ -64,19 +72,36 @@ class AlertPersistenceSubscriber:
             location_id=event.location_id,
             zone_id=event.zone_id,
         )
+        self._bus.publish(
+            AlertCreated(
+                alert_id=alert.id,
+                device_id=alert.device_id,
+                location_id=alert.location_id,
+                zone_id=alert.zone_id,
+                severity=alert.severity,
+                message=alert.message,
+                alert_event_type=alert.event_type,
+                created_at=alert.created_at,
+            )
+        )
 
 
 def build_event_bus(session: Session) -> EventBus:
     """Composition root: one EventBus with both subscribers attached.
-    Routers and the sampler loop call this and inject the bus into the publishers."""
+    Routers and the sampler loop call this and inject the bus into the publishers.
+
+    Phase 12: every bus also forwards to the one process-wide dashboard subscriber, so a
+    reading published by the sampler, a route or MQTT reaches the same WebSocket clients.
+    """
     bus = EventBus()
+    subscribe_dashboard(bus)
 
     def zone_low(zone_id: UUID) -> float | None:
         zone = session.get(ZoneRow, str(zone_id))
         return float(zone.moisture_threshold_low) if zone else None   # NUMERIC -> Decimal -> float
 
     threshold = MoistureThresholdSubscriber(bus, zone_low)
-    persistence = AlertPersistenceSubscriber(AlertRepository(session))
+    persistence = AlertPersistenceSubscriber(AlertRepository(session), bus)
 
     bus.subscribe(ReadingCreated, threshold.on_reading)
     bus.subscribe(ThresholdCrossed, persistence.on_threshold)

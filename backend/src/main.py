@@ -18,11 +18,15 @@ from interfaces.background.sampler_loop import run_sampler_forever
 from interfaces.api.actuators import router as actuators_router
 from interfaces.api.commands import router as commands_router
 from interfaces.api.alerts import router as alerts_router
+from interfaces.api.ws import router as ws_router
+from application.realtime.connection_manager import dashboard_connections
 
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Phase 12: bus handlers run in worker threads; WebSocket sends happen on this loop.
+    dashboard_connections.bind_loop(asyncio.get_running_loop())
     task = None
     if settings.sampler_enabled:
         task = asyncio.create_task(run_sampler_forever())
@@ -60,6 +64,7 @@ app.include_router(overview_router)
 app.include_router(actuators_router)
 app.include_router(commands_router)
 app.include_router(alerts_router)   # Phase 12: moved here from health.py
+app.include_router(ws_router)       # WS /api/ws, dashboard only
 
 # Discovery root
 @app.get("/", include_in_schema=False)

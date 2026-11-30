@@ -7,8 +7,11 @@ import {
   type LocationSummaryDto,
   type OverviewZoneDto,
 } from "../../services/api";
+import { subscribeRealtime, useConnectionStatus } from "../../services/realtime";
 
-// Polls the DB-backed alerts list. Phase 12 replaces this poll with services/realtime.ts.
+// Phase 12: prefers the dashboard socket. Each alert.created reloads the list (the DB stays
+// the source of truth, so filters and status apply as before).
+// Fallback: while the socket is connecting or down, poll GET /api/alerts every 5 s.
 const POLL_MS = 5000;
 
 const SEVERITY_STYLES: Record<AlertDto["severity"], string> = {
@@ -42,7 +45,10 @@ export default function EventFeed() {
     return () => { cancelled = true; };
   }, [locationId]);
 
-  // Poll GET /api/alerts every 5 s with the current filters (default status=active).
+  const socket = useConnectionStatus();
+
+  // Load with the current filters (default status=active): once, then on every
+  // alert.created while connected, or every 5 s while the socket is down.
   useEffect(() => {
     let cancelled = false;
     async function poll() {
@@ -62,12 +68,21 @@ export default function EventFeed() {
       }
     }
     poll();
+    if (socket === "connected") {
+      const unsubscribe = subscribeRealtime((e) => {
+        if (e.type === "alert.created") poll();
+      });
+      return () => {
+        cancelled = true;
+        unsubscribe();
+      };
+    }
     const id = window.setInterval(poll, POLL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [locationId, zoneId]);
+  }, [locationId, zoneId, socket]);
 
   function placeOf(a: AlertDto): string {
     if (!a.location_id) return "Unassigned device";
@@ -102,7 +117,9 @@ export default function EventFeed() {
             <option key={z.id} value={z.id}>{z.name}</option>
           ))}
         </select>
-        <span className="text-xs text-slate-400">Refreshes every 5 s</span>
+        <span className="text-xs text-slate-400">
+          {socket === "connected" ? "Live" : "Refreshes every 5 s"}
+        </span>
       </div>
 
       {error && <p className="text-red-500 text-xs">{error}</p>}

@@ -6,9 +6,14 @@ import {
   type ReadingDto,
   type SensorDto,
 } from "../../services/api";
+import {
+  subscribeRealtime,
+  useConnectionStatus,
+  type ReadingCreatedPayload,
+} from "../../services/realtime";
 
-// TEMPORARY: poll the latest stored reading every few seconds so sampler rows show up.
-// Phase 12 replaces this poll with a WebSocket.
+// Phase 12: live from reading.created on the dashboard socket.
+// Fallback: while the socket is connecting or down, poll the latest reading every 3 s.
 const POLL_MS = 3000;
 
 export default function SensorCard({ sensor }: { sensor: SensorDto }) {
@@ -19,6 +24,10 @@ export default function SensorCard({ sensor }: { sensor: SensorDto }) {
   const [tracking, setTracking] = useState(sensor.tracking_enabled);
   const [error, setError] = useState<string | null>(null);
 
+  const socket = useConnectionStatus();
+
+  // Load the latest stored reading on mount and whenever the socket (re)connects, so a
+  // value stored while we were offline is not missed. Keep polling only while not connected.
   useEffect(() => {
     let cancelled = false;
     async function poll() {
@@ -32,12 +41,32 @@ export default function SensorCard({ sensor }: { sensor: SensorDto }) {
       }
     }
     poll();
+    if (socket === "connected") return () => { cancelled = true; };
     const id = window.setInterval(poll, POLL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [sensor.id]);
+  }, [sensor.id, socket]);
+
+  // Apply reading.created for this sensor in place (only sent while tracking is on).
+  useEffect(
+    () =>
+      subscribeRealtime((e) => {
+        if (e.type !== "reading.created") return;
+        const p = e.payload as ReadingCreatedPayload;
+        if (p.device_id !== sensor.id) return;
+        setReading({
+          device_id: p.device_id,
+          value: p.value,
+          unit: p.unit,
+          source: p.source,
+          recorded_at: p.recorded_at,
+        });
+        setLoading(false);
+      }),
+    [sensor.id]
+  );
 
   async function handleReadNow() {
     try {
@@ -126,7 +155,11 @@ export default function SensorCard({ sensor }: { sensor: SensorDto }) {
         </label>
       </div>
 
-      <p className="text-gray-400 text-xs">Value refreshes every few seconds (temporary polling).</p>
+      <p className="text-gray-400 text-xs">
+        {socket === "connected"
+          ? "Live: updates when a reading is stored."
+          : "Live updates unavailable: checking every 3 s."}
+      </p>
       {error && <p className="text-red-500 text-xs">{error}</p>}
     </div>
   );

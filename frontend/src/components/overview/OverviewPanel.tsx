@@ -6,6 +6,34 @@ import {
   type LocationSummaryDto,
   type OverviewZoneDto,
 } from "../../services/api";
+import {
+  subscribeRealtime,
+  type AlertCreatedPayload,
+  type ReadingCreatedPayload,
+} from "../../services/realtime";
+
+// Phase 12: apply a reading.created to the zone that holds the device (by zone_id).
+function applyReading(overview: LocationOverviewDto, p: ReadingCreatedPayload): LocationOverviewDto {
+  return {
+    ...overview,
+    zones: overview.zones.map((z) => {
+      if (z.id !== p.zone_id) return z;
+      const previous = z.latest_readings.find((r) => r.device_id === p.device_id);
+      const updated = {
+        device_id: p.device_id,
+        value: p.value,
+        unit: p.unit,
+        recorded_at: p.recorded_at,
+        tracking_enabled: true, // frames are only sent while tracking is on
+        sampling_interval_seconds: previous?.sampling_interval_seconds ?? 0,
+      };
+      return {
+        ...z,
+        latest_readings: [...z.latest_readings.filter((r) => r.device_id !== p.device_id), updated],
+      };
+    }),
+  };
+}
 
 // Every card below is built from ONE response: GET /api/locations/{id}/overview.
 // This panel never calls the device, reading or automation endpoints itself.
@@ -16,6 +44,11 @@ export default function OverviewPanel() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const latestRequest = useRef(0); // ignore answers to an older selection
+  const overviewRef = useRef<LocationOverviewDto | null>(null);
+  useEffect(() => {
+    overviewRef.current = overview;
+  }, [overview]);
+  const [zoneAlerts, setZoneAlerts] = useState<Record<string, AlertCreatedPayload>>({});
 
   async function load(id: string) {
     const request = ++latestRequest.current;
@@ -46,6 +79,29 @@ export default function OverviewPanel() {
       })
       .catch(() => setError("Could not load locations."));
   }, []);
+
+  // Phase 12: live zone updates. Frames without a zone_id (unassigned devices) are ignored here.
+  useEffect(
+    () =>
+      subscribeRealtime((e) => {
+        if (e.type === "reading.created") {
+          const p = e.payload as ReadingCreatedPayload;
+          const o = overviewRef.current;
+          if (!p.zone_id || !o) return;
+          const zone = o.zones.find((z) => z.id === p.zone_id);
+          if (!zone) return; // another location
+          if (!zone.devices.some((d) => d.id === p.device_id)) {
+            load(o.location.id); // newly assigned device: reload the overview once
+            return;
+          }
+          setOverview((current) => (current ? applyReading(current, p) : current));
+        } else if (e.type === "alert.created") {
+          const p = e.payload as AlertCreatedPayload;
+          if (p.zone_id) setZoneAlerts((a) => ({ ...a, [p.zone_id as string]: p }));
+        }
+      }),
+    []
+  );
 
   function handleSelect(id: string) {
     setLocationId(id);
@@ -128,7 +184,7 @@ export default function OverviewPanel() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {overview.zones.map((z) => (
-                <ZoneCard key={z.id} zone={z} />
+                <ZoneCard key={z.id} zone={z} alert={zoneAlerts[z.id]} />
               ))}
             </div>
           )}
@@ -138,7 +194,7 @@ export default function OverviewPanel() {
   );
 }
 
-function ZoneCard({ zone }: { zone: OverviewZoneDto }) {
+function ZoneCard({ zone, alert }: { zone: OverviewZoneDto; alert?: AlertCreatedPayload }) {
   const readingFor = new Map(zone.latest_readings.map((r) => [r.device_id, r]));
 
   return (
@@ -148,6 +204,11 @@ function ZoneCard({ zone }: { zone: OverviewZoneDto }) {
         <div className="text-xs text-slate-500">
           Moisture {zone.moisture_threshold_low}–{zone.moisture_threshold_high} vwc
         </div>
+        {alert && (
+          <div className="mt-1 text-xs text-amber-700">
+            Latest alert: {alert.message} ({new Date(alert.created_at).toLocaleTimeString()})
+          </div>
+        )}
       </div>
 
       {zone.devices.length === 0 ? (

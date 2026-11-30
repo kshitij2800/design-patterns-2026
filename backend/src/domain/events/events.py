@@ -68,3 +68,17 @@ class ActuatorStateChanged:
     @classmethod
     def for_device(cls, device: Device, state: str) -> "ActuatorStateChanged":
         return cls(device.id, device.location_id, device.zone_id, state)
+
+
+@dataclass(frozen=True)
+class AlertCreated:
+    """Published by AlertPersistenceSubscriber after it stores an alerts row (Phase 12)."""
+    event_type: ClassVar[str] = "alert.created"
+    alert_id: UUID
+    device_id: UUID | None
+    location_id: UUID | None
+    zone_id: UUID | None
+    severity: str
+    message: str
+    alert_event_type: str      # the stored row's event_type, e.g. "threshold.crossed"
+    created_at: datetime
