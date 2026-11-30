@@ -23,6 +23,9 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://greenhouse_user:greenhouse_pass@postgres:5432/greenhouse_db
       CORS_ORIGINS: http://localhost:5173
+      # Phase 12: empty by default -> no MQTT subscriber. Set it to mqtt://mosquitto:1883
+      # together with `--profile mqtt` to start the broker and the subscriber.
+      MQTT_BROKER_URL: ${MQTT_BROKER_URL:-}
     volumes:
       - ./backend/src:/app/src
       - ./backend/alembic:/app/alembic
@@ -42,6 +45,14 @@ services:
       - frontend_node_modules:/app/node_modules
     depends_on:
       - backend
+
+  # Phase 12: optional broker. Only starts with `docker compose --profile mqtt up`.
+  mosquitto:
+    image: eclipse-mosquitto:2
+    profiles: ["mqtt"]
+    command: mosquitto -c /mosquitto-no-auth.conf   # anonymous, course mode only
+    ports:
+      - "1883:1883"
 
 volumes:
   postgres_data:

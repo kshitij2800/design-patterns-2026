@@ -37,6 +37,7 @@ from application.readings.service import ReadingIngest
 from domain.sensors.errors import SensorReadError
 from infrastructure.adapters.sensors.mqtt import MqttSensorAdapter
 from infrastructure.adapters.sensors.selector import select_sensor_adapter
+from infrastructure.mqtt.subscriber import get_config_publisher
 from infrastructure.persistence.reading_repository import ReadingRepository
 
 logger = logging.getLogger(__name__)
@@ -97,7 +98,8 @@ def assign_zone(
 
 
 def get_sampling_service(db: Session = Depends(get_db)) -> DeviceSamplingService:
-    return DeviceSamplingService(DeviceRepository(db))
+    # Phase 12: the retained-config publisher exists only while the MQTT bridge runs.
+    return DeviceSamplingService(DeviceRepository(db), get_config_publisher())
 
 
 @router.patch("/{device_id}/sampling", response_model=SamplingDto)

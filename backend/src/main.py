@@ -20,6 +20,7 @@ from interfaces.api.commands import router as commands_router
 from interfaces.api.alerts import router as alerts_router
 from interfaces.api.ws import router as ws_router
 from application.realtime.connection_manager import dashboard_connections
+from infrastructure.mqtt.subscriber import start_mqtt, stop_mqtt
 
 
 
@@ -30,7 +31,9 @@ async def lifespan(app: FastAPI):
     task = None
     if settings.sampler_enabled:
         task = asyncio.create_task(run_sampler_forever())
+    start_mqtt(settings.mqtt_broker_url)          # no-op when MQTT_BROKER_URL is unset
     yield
+    stop_mqtt()
     if task is not None:
         task.cancel()
         with suppress(asyncio.CancelledError):
